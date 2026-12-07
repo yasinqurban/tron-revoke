@@ -149,11 +149,15 @@
     <div id="eth-area" class="hidden">
       <div class="hint">Ethereum'da çoklu imzalı cüzdan: bir Safe (v1.4.1) sözleşmesi kurulur, sahipler ve eşik kurulumda
         yazılır. Kurulumu cüzdanındaki (MetaMask vb.) seçili hesap imzalar ve gas öder; bu hesabın sahip olması
-        gerekmez. Harcamalar Safe'in kendi uygulamasından (app.safe.global) yapılır.</div>
+        gerekmez. Harcamalar Safe'in kendi uygulamasından (app.safe.global) yapılır. Önce Sepolia'da dene; ana ağ
+        gerçek ETH harcar.</div>
       <label>Ağ</label>
       <div class="net">
-        <label><input type="radio" name="e-net" id="e-net-sepolia" value="sepolia" checked autocomplete="off" onchange="ethReset()"> 🧪 Sepolia (test)</label>
+        <label><input type="radio" name="e-net" id="e-net-sepolia" value="sepolia" checked autocomplete="off" onchange="ethPickNet()"> 🧪 Sepolia (test)</label>
+        <label><input type="radio" name="e-net" id="e-net-mainnet" value="mainnet" autocomplete="off" onchange="ethPickNet()"> 💰 Ethereum ana ağı (gerçek para)</label>
       </div>
+      <div id="e-mainnet-note" class="danger hidden">Ana ağ: kurulum gerçek ETH harcar ve eşik en az 2 olmalı (1 imzalı bir
+        Safe'i tek bir sahip tek başına boşaltabilir).</div>
       <label for="e-owners">Sahip adresleri (her satıra bir 0x… adres, en çok 10)</label>
       <textarea id="e-owners" class="field mono" spellcheck="false" autocapitalize="off" autocomplete="off"
                 oninput="ethReset()"></textarea>
@@ -169,9 +173,23 @@
           <div class="row"><span class="label">Kuran hesap</span><span class="value mono" id="e-s-from"></span></div>
           <div class="row"><span class="label">Tahmini ücret</span><span class="value" id="e-s-fee"></span></div>
         </div>
+        <div id="e-s-extra" class="danger hidden"></div>
         <label class="ack"><input type="checkbox" id="e-ack" onchange="ethReady()">
           <span>Bu Safe'i yukarıdaki sahiplerle kuruyorum: içine gelen her şey yalnız <b id="e-s-m2"></b> imzayla çıkar;
           elde kalan anahtar sayısı eşiğin altına düşerse içindekiler kilitlenir.</span></label>
+        <div id="e-mainnet-ack" class="danger hidden">
+          <b>Ana ağ onayı.</b> Kurulum ücreti gerçek ETH'dir, geri gelmez. Bu Safe'e gelen her şey (ETH, USDT, USDC,
+          diğer tokenlar) yalnız <b id="e-s-m3"></b> imzayla çıkar. Sahip adreslerinden biri borsa yatırma adresiyse
+          (Binance, OKX…) o sahip hiçbir zaman imza atamaz. Elde kalan anahtar sayısı eşiğin altına düşerse para kalıcı
+          olarak kilitlenir. Bu adrese yalnız Ethereum ana ağından gönderim yapılmalı: başka bir ağdan gelen para, Safe
+          orada kurulu değilse erişilemez olabilir.
+          <label for="e-last4">Onay için Safe adresinin son 4 karakterini yaz</label>
+          <input id="e-last4" class="field mono" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="off"
+                 oninput="ethReady()">
+          <label class="ack hidden" id="e-mn-row"><input type="checkbox" id="e-ack-mn" onchange="ethReady()">
+            <span>Eşik sahip sayısına eşit (M = N): TEK bir anahtar kaybolursa bile para kalıcı olarak kilitlenir.
+            Bunu bilerek kuruyorum.</span></label>
+        </div>
         <button id="btn-eth-setup" class="btn-sign" disabled onclick="ethSetup()">✍️ İmzala ve Kur</button>
       </div>
       <div id="eth-done" class="hidden">
@@ -1072,6 +1090,8 @@ const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
 const SAFE_CHAINS = {
   sepolia: { id: "0xaa36a7", name: "Ethereum Sepolia (test ağı)", tx: "https://sepolia.etherscan.io/tx/",
              app: "https://app.safe.global/home?safe=sep:" },
+  mainnet: { id: "0x1", name: "Ethereum ana ağı (gerçek para)", tx: "https://etherscan.io/tx/",
+             app: "https://app.safe.global/home?safe=eth:" },
 };
 let ETH = null;          // the checked plan: what the wallet will be asked to sign, and nothing else
 let ETH_BUSY = false;
@@ -1170,9 +1190,35 @@ function decodeAddresses(ret) {          // one address[] return value
 function ethAmount(wei) { const s = BigInt(wei).toString().padStart(19, "0"); return s.slice(0, -18) + "," + s.slice(-18, -12) + " ETH"; }
 function ethSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 async function eth(method, params) { return window.ethereum.request({ method, params: params || [] }); }
-function ethForm() { return "sepolia|" + $("e-owners").value + "|" + $("e-m").value; }
-function ethReset() { ETH = null; hide("eth-plan"); hide("eth-done"); $("e-ack").checked = false; ethReady(); }
-function ethReady() { $("btn-eth-setup").disabled = ETH_BUSY || !ETH || !$("e-ack").checked; }
+function ethNetKey() {                   // exactly one network radio -- both or none is refused (v1.182.0)
+  const on = ["sepolia", "mainnet"].filter(k => $("e-net-" + k).checked);
+  if (on.length !== 1) throw new Error("Bir ağ seç: Sepolia ya da Ethereum ana ağı.");
+  return on[0];
+}
+function ethChain(key) {                 // NAMED, never SAFE_CHAINS looked up by a value from the form
+  return key === "mainnet" ? SAFE_CHAINS.mainnet : key === "sepolia" ? SAFE_CHAINS.sepolia : null;
+}
+function ethForm() {
+  let key = "?";
+  try { key = ethNetKey(); } catch (e) { key = "?"; }
+  return key + "|" + $("e-owners").value + "|" + $("e-m").value;
+}
+function ethReset() {
+  ETH = null; hide("eth-plan"); hide("eth-done"); hide("e-mainnet-ack");
+  $("e-ack").checked = false; $("e-ack-mn").checked = false; $("e-last4").value = ""; ethReady();
+}
+function ethPickNet() {                  // the network is part of what is asked: switching it drops the plan
+  ethReset();
+  let key = "";
+  try { key = ethNetKey(); } catch (e) { key = ""; }
+  $("e-mainnet-note").classList.toggle("hidden", key !== "mainnet");
+}
+function ethAckOk(S) {                   // mainnet asks more than a tick: the Safe's last 4 typed, M = N said twice
+  if (!S || S.key !== "mainnet") return !!S;
+  return $("e-last4").value.trim().toLowerCase() === S.safe.slice(-4).toLowerCase()
+    && (S.m < S.owners.length || $("e-ack-mn").checked);
+}
+function ethReady() { $("btn-eth-setup").disabled = ETH_BUSY || !ETH || !$("e-ack").checked || !ethAckOk(ETH); }
 async function ethWallet(chain) {        // the selected account, on the chain the plan names -- or a refusal
   if (!window.ethereum || typeof window.ethereum.request !== "function")
     throw new Error("Bu tarayıcıda Ethereum cüzdanı yok: sayfayı MetaMask (ya da başka bir EVM cüzdanı) olan bir tarayıcıda aç.");
@@ -1190,19 +1236,28 @@ async function ethCheck() {
   ETH_BUSY = true; ethReady();
   try {
     const asked = ethForm();
-    const chain = SAFE_CHAINS.sepolia;
+    const key = ethNetKey(), chain = ethChain(key);
+    if (!chain) throw new Error("Bilinmeyen ağ; hiçbir şey imzalanmadı.");
     const owners = readEthOwners($("e-owners").value);
     const m = Number($("e-m").value);
     if (!Number.isInteger(m) || m < 1 || m > owners.length) throw new Error("Eşik 1 ile " + owners.length + " arasında olmalı.");
+    if (key === "mainnet" && m < 2) throw new Error("Ana ağda eşik en az 2 olmalı: 1 imzalı bir Safe'i tek bir sahip tek başına boşaltabilir.");
+    if (key === "mainnet") {             // review 2026-12-07: a one-case owner has no checksum, so a typo is an owner nobody holds
+      const bare = $("e-owners").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean)
+        .filter(a => a.slice(2) === a.slice(2).toLowerCase() || a.slice(2) === a.slice(2).toUpperCase());
+      if (bare.length) throw new Error("Ana ağda sahip adresleri büyük-küçük harfli (EIP-55) yazılmalı; tek harf büyüklüğündeki bir adresin yazım hatası yakalanamaz: " + bare.join(", "));
+    }
     setStatus("Cüzdan, ağ ve Safe sözleşmeleri kontrol ediliyor…", "info");
     const from = await ethWallet(chain);
     for (const [name, a] of [["SafeProxyFactory", SAFE_FACTORY], ["SafeL2", SAFE_SINGLETON], ["fallback", SAFE_FALLBACK]])
       if (!(await hasCode(a))) throw new Error(name + " sözleşmesi bu ağda yok (" + a + "); hiçbir şey imzalanmadı.");
     const version = new TextDecoder().decode(hexToBytes(decodeBytes(await eth("eth_call", [{ to: SAFE_SINGLETON, data: "0x" + SEL_VERSION }, "latest"]))));
     if (version !== SAFE_VERSION) throw new Error("Safe sürümü " + version + " (beklenen " + SAFE_VERSION + "); hiçbir şey imzalanmadı.");
+    const delegated = [];
     for (const o of owners) {            // a contract cannot sign; a 7702-delegated account (0xef0100 + 20 bytes) can
       const c = abiWords(await eth("eth_getCode", [o, "latest"])).toLowerCase();
       if (c && !(c.length === 46 && c.startsWith("ef0100"))) throw new Error("Sahip " + o + " bir sözleşme: bir kişinin cüzdan adresini yaz.");
+      if (c) delegated.push(o + " → 0x" + c.slice(6));
     }
     const salt = BigInt("0x" + bytesToHex(crypto.getRandomValues(new Uint8Array(32))));
     const init = encodeSetup(owners, m), data = encodeCreate(init, salt);
@@ -1214,7 +1269,7 @@ async function ethCheck() {
     const balance = BigInt(await eth("eth_getBalance", [from, "latest"]));
     if (balance < fee) throw new Error("Kuran hesapta yeterli ETH yok: tahmini ücret " + ethAmount(fee) + ", bakiye " + ethAmount(balance) + ".");
     if (ethForm() !== asked) throw new Error("Form kontrol sırasında değişti; yeniden kontrol et.");
-    ETH = { chain, from, owners, m, data, safe, asked };
+    ETH = { key, chain, from, owners, m, data, safe, asked };
     $("e-s-net").textContent = chain.name;
     $("e-s-safe").textContent = safe;
     $("e-s-owners").innerHTML = owners.map(esc).join("<br>");
@@ -1222,6 +1277,12 @@ async function ethCheck() {
     $("e-s-m2").textContent = m + " / " + owners.length;
     $("e-s-from").textContent = from;
     $("e-s-fee").textContent = "≈ " + ethAmount(fee) + " (gas " + gas + ")";
+    $("e-s-m3").textContent = m + " / " + owners.length;
+    $("e-s-extra").innerHTML = delegated.length ? "⚠️ Bu sahiplerin hesabı bir EIP-7702 yetkisi taşıyor (kodu başka bir "
+      + "sözleşmeye bağlı); yetkiyi sen vermediysen kurma:<br>" + delegated.map(esc).join("<br>") : "";
+    $("e-s-extra").classList.toggle("hidden", !delegated.length);
+    $("e-mainnet-ack").classList.toggle("hidden", key !== "mainnet");
+    $("e-mn-row").classList.toggle("hidden", !(key === "mainnet" && m === owners.length));
     show("eth-plan");
     setStatus("Safe adresini ve sahipleri oku; doğruysa kutuyu işaretleyip imzala. Cüzdan yalnız bu kurulumu imzalatır.", "info");
   } catch (e) { fail(e); }
@@ -1229,36 +1290,78 @@ async function ethCheck() {
 }
 async function ethSetup() {
   const S = ETH;
-  if (ETH_BUSY || !S || !$("e-ack").checked) return;
+  if (ETH_BUSY || !S || !$("e-ack").checked || !ethAckOk(S)) return;
   ETH_BUSY = true; ethReady();
+  let sent = false;
   try {
     if (ethForm() !== S.asked) throw new Error("Form değişti; yeniden kontrol et. Hiçbir şey imzalanmadı.");
     const from = await ethWallet(S.chain);  // the chain and the account again, right before the signature
     if (from !== S.from) throw new Error("Cüzdanda başka bir hesap seçili; yeniden kontrol et. Hiçbir şey imzalanmadı.");
-    if (ETH !== S || ethForm() !== S.asked || !$("e-ack").checked) throw new Error("Plan değişti; hiçbir şey imzalanmadı.");
+    if (ETH !== S || ethForm() !== S.asked || !$("e-ack").checked || !ethAckOk(S)) throw new Error("Plan değişti; hiçbir şey imzalanmadı.");
     setStatus("Cüzdanda kurulum işlemini onayla…", "info");
-    const hash = String(await eth("eth_sendTransaction", [{ from: S.from, to: SAFE_FACTORY, data: "0x" + S.data, value: "0x0" }]));
+    const hash = String(await eth("eth_sendTransaction", [{ from: S.from, to: SAFE_FACTORY, data: "0x" + S.data, value: "0x0",
+                                                           chainId: S.chain.id }]));
+    sent = true;
     ETH = null; hide("eth-plan");
     $("e-scan-link").href = S.chain.tx + hash;
-    setStatus("Gönderildi; blok bekleniyor… " + esc(hash), "info");
+    setStatus("Gönderildi; blok bekleniyor… Safe adresi " + esc(S.safe) + " (tekrar kurma). " + esc(hash), "info");
     const receipt = await ethReceipt(hash);
     if (String(receipt.status) !== "0x1") throw new Error("Kurulum işlemi zincirde başarısız (status " + receipt.status + "): " + hash);
     const proxy = proxyFromLogs(receipt.logs);
     if (proxy !== S.safe) throw new Error("Kurulan Safe beklenen adres değil (" + proxy + "); Etherscan'de bak: " + hash);
-    await ethReadBack(S);
+    if (S.key === "mainnet") await ethFinal(S, receipt, hash);
+    await ethReadBack(S, S.key === "mainnet" ? "finalized" : "latest");
     $("e-app-link").href = S.chain.app + S.safe;
     show("eth-done");
-    setStatus("✅ Safe kuruldu: " + esc(S.safe) + " (" + S.m + " / " + S.owners.length + "). Sahipler, eşik ve Safe sürümü zincirden okundu.", "info");
-  } catch (e) { fail(e); }
+    setStatus("✅ Safe kuruldu: " + esc(S.safe) + " (" + S.m + " / " + S.owners.length + "). Sahipler, eşik ve Safe sürümü zincirden okundu."
+      + (S.key === "mainnet" ? " Blok kesinleşti; adres artık kullanılabilir (Haveno: odeme " + esc(S.safe) + ")." : ""), "info");
+  } catch (e) { fail(sent ? await ethAfterSend(S, e) : e); }
   finally { ETH_BUSY = false; ethReady(); }
 }
+async function ethAfterSend(S, e) {      // review 2026-12-07: after the send, never a bare failure that invites a 2nd deploy
+  let exists = null;
+  try { exists = await hasCode(S.safe); } catch (x) { exists = null; }
+  const where = exists === true ? " zincirde VAR (sahiplerini ve eşiğini Safe uygulamasında kontrol et)"
+    : exists === false ? " henüz zincirde görünmüyor" : " okunamadı";
+  return new Error(String((e && e.message) || e) + " — Safe adresi " + S.safe + where
+    + ". TEKRAR KURMA: önce Etherscan'de bu adrese bak.");
+}
 async function ethReceipt(hash) {
-  for (let i = 0; i < 60; i++) {         // 3 minutes; Sepolia makes a block every 12 s
-    const r = await eth("eth_getTransactionReceipt", [hash]);
-    if (r) return r;
+  let errors = 0;
+  for (let i = 0; i < 60; i++) {         // 3 minutes; a block every 12 s; a passing RPC error is asked again
+    try {
+      const r = await eth("eth_getTransactionReceipt", [hash]);
+      if (r) return r;
+      errors = 0;
+    } catch (e) { if (++errors >= 5) throw e; }
     await ethSleep(3000);
   }
-  throw new Error("3 dakikada blok gelmedi; işlem hâlâ bekliyor olabilir, Etherscan'de bak: " + hash);
+  throw new Error("3 dakikada blok gelmedi; işlem hâlâ bekliyor olabilir (cüzdanda hızlandırıldıysa yeni bir işlem "
+    + "kimliği alır), Etherscan'de bak: " + hash);
+}
+async function ethFinal(S, receipt, hash) { // mainnet: the deploy's block FINAL (~13-15 min) and still canonical
+  let want = BigInt(receipt.blockNumber), errors = 0;
+  for (let i = 0; i < 100; i++) {        // 25 minutes, every 15 s
+    let id = null;
+    try { id = String(await eth("eth_chainId")).toLowerCase(); } catch (e) { id = null; }
+    if (id !== null && id !== S.chain.id)
+      throw new Error("Cüzdanın ağı değişti; kesinleşme okunamaz: cüzdanı " + S.chain.name + " ağına geri al.");
+    try {
+      await eth("eth_blockNumber");      // review 2026-12-07: MetaMask's block cache keeps "finalized" until a latest
+      const fin = await eth("eth_getBlockByNumber", ["finalized", false]);
+      const again = await eth("eth_getTransactionReceipt", [hash]);
+      if (again && again.blockNumber) want = BigInt(again.blockNumber);   // a reorg may have moved it
+      if (fin && fin.number && again && String(again.status) === "0x1" && BigInt(fin.number) >= want) {
+        const at = await eth("eth_getBlockByNumber", [again.blockNumber, false]);
+        if (at && String(at.hash).toLowerCase() === String(again.blockHash).toLowerCase()) return;
+      }
+      errors = 0;
+    } catch (e) { if (++errors >= 5) throw e; }
+    setStatus("Kuruldu; blok kesinleşmesi bekleniyor (~15 dk), sayfayı kapatma. Safe adresi " + esc(S.safe)
+      + " (tekrar kurma). " + esc(hash), "info");
+    await ethSleep(15000);
+  }
+  throw new Error("25 dakikada blok kesinleşmedi: Safe adresini henüz kullanma; Etherscan'de bak: " + hash);
 }
 function proxyFromLogs(logs) {           // = msig_eth.proxy_from_receipt
   for (const l of logs || []) {
@@ -1268,13 +1371,13 @@ function proxyFromLogs(logs) {           // = msig_eth.proxy_from_receipt
   }
   return null;
 }
-async function ethReadBack(S) {          // the Safe itself after the block: owners, threshold, singleton
+async function ethReadBack(S, tag = "latest") {   // the Safe itself after the block: owners, threshold, singleton
   let last = null;
   for (let i = 0; i < 4; i++) {          // a lagging node answers empty first
     try {
-      const owners = decodeAddresses(await eth("eth_call", [{ to: S.safe, data: "0x" + SEL_GET_OWNERS }, "latest"]));
-      const m = Number(BigInt(await eth("eth_call", [{ to: S.safe, data: "0x" + SEL_GET_THRESHOLD }, "latest"])));
-      const single = BigInt(await eth("eth_getStorageAt", [S.safe, "0x0", "latest"]));
+      const owners = decodeAddresses(await eth("eth_call", [{ to: S.safe, data: "0x" + SEL_GET_OWNERS }, tag]));
+      const m = Number(BigInt(await eth("eth_call", [{ to: S.safe, data: "0x" + SEL_GET_THRESHOLD }, tag])));
+      const single = BigInt(await eth("eth_getStorageAt", [S.safe, "0x0", tag]));
       const want = S.owners.map(o => o.toLowerCase()).sort().join(), got = owners.map(o => o.toLowerCase()).sort().join();
       if (got === want && m === S.m && single === BigInt(SAFE_SINGLETON)) return;
       last = new Error("Safe'in zincirdeki hâli plandan farklı: sahipler " + owners.join(", ") + ", eşik " + m);
