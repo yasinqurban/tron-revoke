@@ -81,6 +81,7 @@
     <div class="tabs">
       <button id="tab-setup" onclick="tab('setup')">🔐 Cüzdan kur</button>
       <button id="tab-start" onclick="tab('start')">📤 Gönderim başlat</button>
+      <button id="tab-inspect" onclick="tab('inspect')">🔎 Adres kontrol</button>
       <button id="tab-eth" onclick="tab('eth')">🔐 Safe cüzdanı kur</button>
     </div>
 
@@ -144,6 +145,25 @@
       <label for="f-amount">Miktar (TRX)</label>
       <input id="f-amount" class="field" inputmode="decimal" autocomplete="off" placeholder="1">
       <button id="btn-start" onclick="startTransfer()">🧾 İmza linki oluştur</button>
+    </div>
+
+    <div id="inspect-area" class="hidden">
+      <div class="hint">Bir TRON adresindeki parayı KİMİN çıkarabileceğini zincirden okur: adresin kendi anahtarı
+        (seed / private key) mı, çoklu imza mı, yoksa başka bir adres mi. Cüzdan gerekmez; hiçbir şey imzalanmaz.</div>
+      <label>Ağ</label>
+      <div class="net">
+        <label><input type="radio" name="i-net" id="i-net-mainnet" value="mainnet" checked autocomplete="off" onchange="inspectReset()"> TRON ana ağ</label>
+        <label><input type="radio" name="i-net" id="i-net-nile" value="nile" autocomplete="off" onchange="inspectReset()"> 🧪 Nile (test)</label>
+      </div>
+      <label for="i-address">Adres</label>
+      <input id="i-address" class="field mono" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="T…"
+             oninput="inspectReset()">
+      <button id="btn-inspect" onclick="inspectAddress()">🔎 Kontrol et</button>
+      <div id="i-verdict" class="status info hidden"></div>
+      <div id="i-box" class="box hidden"></div>
+      <div id="i-note" class="hint hidden">İmza atan bir anahtarın kendi adresinin zincirde etkin (aktif) olması
+        gerekmez: TronScan'de "etkin değil" görünen bir adres de bu hesabı imzalayabilir. Sahiplik (owner) her işlemi
+        yapar ve izinleri değiştirir; harcama izni (active) yalnız izin verdiği işlemleri yapar.</div>
     </div>
 
     <div id="eth-area" class="hidden">
@@ -1387,9 +1407,115 @@ async function ethReadBack(S, tag = "latest") {   // the Safe itself after the b
   throw last;
 }
 
+// --- any TRON address: who can move its money (Justlend-DEX 1.191.0, operator 2026-12-10) ---
+// Read-only: the chain's genesis, one getaccount and, on mainnet, one USDT balanceOf. No wallet is asked, nothing
+// is signed or broadcast, and NET is never set: every call names its network. An account's money moves under its
+// owner permission (id 0, every operation) or an active one (id 2 and up, only what its operation mask allows);
+// a key signs whether or not its OWN address is active on the chain. What the chain returns is only textContent.
+const USDT_MAINNET = "41a614f803b6fd780986a42c78ec9c7f77e6ded13c";   // TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
+const MONEY_OPS = [[1, "TRX"], [2, "TRC10"], [31, "USDT / TRC20"]];   // Transfer, TransferAsset, TriggerSmartContract
+const UPDATE_OP = 46;                     // AccountPermissionUpdate: who may sign it can rewrite every permission
+function opAllowed(ops, type) {           // java-tron: bit (type % 8) of byte (type / 8); a mask not 32 bytes allows none
+  const h = String(ops || "").toLowerCase();
+  const b = /^[0-9a-f]{64}$/.test(h) ? hexToBytes(h) : new Uint8Array(0);
+  return b.length === 32 && (b[type >> 3] & (1 << (type & 7))) !== 0;
+}
+function judge(a, self) {                 // getaccount's answer -> who can move the money; pure, so a test runs it
+  if (!a || !a.address) return { kind: "inactive", rules: [], others: [] };
+  if (a.type === "Contract") return { kind: "contract", rules: [], others: [] };
+  const owner = a.owner_permission || { permission_name: "owner", threshold: 1, keys: [{ address: self, weight: 1 }] };
+  const sum = keys => keys.reduce((s, k) => s + k.weight, 0);
+  const rules = [[owner, null, 0]].concat((a.active_permission || []).map(p => [p, String(p.operations || ""), Number(p.id || 0)]))
+    .map(([p, ops, id]) => {
+      const keys = (p.keys || []).map(k => ({ address: String(k.address || "").toLowerCase(), weight: Number(k.weight || 0) }));
+      const t = Number(p.threshold || 0);
+      return { id, name: String(p.permission_name || ""), threshold: t, keys,
+               money: MONEY_OPS.filter(([type]) => ops === null || opAllowed(ops, type)).map(([, what]) => what),
+               update: ops === null || opAllowed(ops, UPDATE_OP), self: keys.some(k => k.address === self),
+               usable: t > 0 && sum(keys) >= t, selfAlone: t > 0 && sum(keys.filter(k => k.address === self)) >= t,
+               withoutSelf: t > 0 && sum(keys.filter(k => k.address !== self)) >= t };
+    });
+  const money = rules.filter(r => r.usable && r.money.length);
+  const others = [...new Set(money.filter(r => r.withoutSelf).flatMap(r => r.keys.map(k => k.address)))].filter(x => x !== self);
+  const kind = !money.some(r => r.self) ? "lost" : money.some(r => r.selfAlone) ? (others.length ? "shared" : "own") : "multi";
+  return { kind, rules, others };
+}
+function verdictText(j, names) {          // -> [status class, the one sentence the owner needs first]
+  const list = j.others.map(x => names[x] || x).join(", ");
+  if (j.kind === "inactive") return ["info", "ℹ️ Bu adres zincirde henüz etkin değil (hiç TRX almamış). İzinleri hiç " +
+    "değiştirilmemiş: içine gelecek parayı yalnız kendi anahtarı (seed / private key) çıkarır."];
+  if (j.kind === "contract") return ["info", "ℹ️ Bu bir akıllı kontrat adresi: içindeki parayı kontratın kodu yönetir, " +
+    "bir anahtarın imzası değil."];
+  if (j.kind === "own") return ["success", "✅ Normal hesap: parayı yalnız bu adresin kendi anahtarı (seed / private key) " +
+    "çıkarır. Başka bir adresin onayı gerekmez; başka hiçbir adres de tek başına çıkaramaz."];
+  if (j.kind === "shared") return ["warn", "⚠️ Bu adresin kendi anahtarı parayı tek başına çıkarabilir, AMA şu adres(ler) " +
+    "de onun imzası olmadan çıkarabilir: " + list + ". Bu adresleri tanımıyorsan hesap ele geçirilmiş demektir: kalan " +
+    "parayı hemen yeni bir cüzdana (yeni seed) taşı."];
+  if (j.kind === "multi") return ["info", "🔐 Çoklu imza: bu adresin anahtarı tek başına yetmez; para, eşiğe ulaşan " +
+    "imzalarla çıkar (ayrıntı aşağıda)." + (list ? " Bu adresin imzası olmadan da çıkabilir: " + list + "." : "")];
+  return ["error", "⛔ Bu adresin kendi anahtarı (seed / private key) bu hesaptan para ÇIKARAMAZ." +
+    (list ? " Parayı yalnız şu adres(ler)in anahtarı çıkarır: " + list + "." : " Hiçbir anahtar eşiğe ulaşamıyor: para kilitli.") +
+    " Bu hesaba TRX ya da başka bir şey gönderme: gönderilen her şeyi de yalnız o anahtar çıkarır. Biri sana bu " +
+    "cüzdanın seed'ini verip içindekini çekmek için ücret (TRX) göndermeni istediyse bu bilinen bir dolandırıcılıktır."];
+}
+function permLines(r, names, self) {      // one permission: its threshold and reach, then each key with its weight
+  const reach = r.id === 0 ? "her işlem, izinleri değiştirir"
+    : (r.money.length ? r.money.join(", ") : "para göndermez") + (r.update ? ", izinleri değiştirir" : "");
+  return ["eşik " + r.threshold + " · " + reach].concat(
+    r.keys.map(k => (names[k.address] || k.address) + " ×" + k.weight + (k.address === self ? " (bu adres)" : "")));
+}
+function inspectRow(label, lines, mono) { // a .row made of text nodes alone: a chain string never becomes markup
+  const row = document.createElement("div"), l = document.createElement("span"), v = document.createElement("span");
+  row.className = "row"; l.className = "label"; v.className = "value" + (mono ? " mono" : "");
+  l.textContent = label;
+  for (const line of lines) { const d = document.createElement("div"); d.textContent = line; v.appendChild(d); }
+  row.append(l, v);
+  return row;
+}
+function units(raw, dec) {                // a BigInt token amount written the Turkish way, as trx() writes TRX
+  const d = 10n ** BigInt(dec), frac = (raw % d).toString().padStart(dec, "0").replace(/0+$/, "");
+  return (raw / d).toLocaleString("tr-TR") + (frac ? "," + frac : "");
+}
+async function usdtOf(hex) {              // mainnet USDT balanceOf, read-only; null when no number comes back
+  const r = await api("/wallet/triggerconstantcontract", { owner_address: hex, contract_address: USDT_MAINNET,
+    function_selector: "balanceOf(address)", parameter: hex.slice(2).padStart(64, "0") }, MAINNET);
+  const v = String(((r && r.constant_result) || [])[0] || "");
+  return /^[0-9a-f]{64}$/i.test(v) ? BigInt("0x" + v) : null;
+}
+function inspectReset() { hide("i-verdict"); hide("i-box"); hide("i-note"); }
+async function inspectAddress() {         // the typed address on the chosen network: who can move its money
+  inspectReset();
+  const net = $("i-net-nile").checked ? NETS.nile : MAINNET;
+  $("btn-inspect").disabled = true;
+  try {
+    const typed = $("i-address").value.trim();
+    const self = await base58ToHex(typed);
+    setStatus('<span class="spin">⏳</span> ' + esc(net.name) + " okunuyor…", "info");
+    await requireChain(net);
+    const a = await api("/wallet/getaccount", { address: self }, net);
+    if (a && (a.Error || a.code)) throw new Error("Hesap okunamadı: " + nodeError(a));
+    const j = judge(a, self), names = {};
+    for (const r of j.rules) for (const k of r.keys)
+      if (/^41[0-9a-f]{40}$/.test(k.address)) names[k.address] = await hexToBase58(k.address);
+    const usdt = net === MAINNET ? await usdtOf(self).catch(() => null) : null;
+    const [kind, text] = verdictText(j, names);
+    $("i-verdict").className = "status " + kind + " hidden";
+    $("i-verdict").textContent = text;
+    const box = $("i-box");
+    box.replaceChildren(inspectRow("Adres", [typed], true), inspectRow("Ağ", [net.name]),
+                        inspectRow("TRX bakiyesi", [trx(BigInt(a.balance || 0))]));
+    if (net === MAINNET) box.append(inspectRow("USDT bakiyesi", [usdt === null ? "okunamadı" : units(usdt, 6) + " USDT"]));
+    for (const r of j.rules)
+      box.append(inspectRow(r.id === 0 ? "Sahiplik (owner)" : "Harcama izni " + r.id + " (" + r.name + ")",
+                            permLines(r, names, self), true));
+    show("i-verdict"); show("i-box"); show("i-note");
+    setStatus("Zincirden okundu; hiçbir şey imzalanmadı.", "info");
+  } catch (e) { fail(e); } finally { $("btn-inspect").disabled = false; }
+}
+
 // Each chain's actions in button order: the chain row lights the chain, the action row shows only its
 // actions. A new chain is a row here plus its chain-<id> button, its tab-<action> buttons and areas.
-const CHAINS = { tron: ["setup", "start"], eth: ["eth"] };
+const CHAINS = { tron: ["setup", "start", "inspect"], eth: ["eth"] };
 function chain(name) { tab(CHAINS[name][0]); }
 function tab(name) {
   const own = Object.keys(CHAINS).find(c => CHAINS[c].includes(name));
@@ -1407,7 +1533,8 @@ function home() {                       // no link: pick a chain, then set up a 
   show("home");
   tab("setup");
   pickNet();                            // a browser that restored the radio also shows its warning
-  setStatus("TRON'da cüzdan kur ya da var olan bir cüzdandan gönderim başlat; Ethereum'da Safe cüzdanı kur.", "info");
+  setStatus("TRON'da cüzdan kur, var olan bir cüzdandan gönderim başlat ya da bir adresi kontrol et; Ethereum'da Safe " +
+            "cüzdanı kur.", "info");
 }
 async function cleanSigs() {            // one signature the chain does not count leaves every later one uncounted
   let s = await signedBy(P.sigs);
