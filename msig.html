@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Çoklu İmza Onayı</title>
+<title>Çoklu İmza Cüzdanları</title>
 <style>
   :root {
     --bg: #0f1419; --card: #1a2029; --border: #2a3340; --text: #e6edf3; --muted: #8b98a5;
@@ -17,7 +17,7 @@
   }
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 16px; width: 100%;
-    max-width: 440px; padding: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    max-width: 640px; padding: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
   }
   .logo { text-align: center; font-size: 32px; margin-bottom: 8px; }
   h1 { font-size: 20px; text-align: center; margin-bottom: 4px; }
@@ -45,6 +45,7 @@
   .status.error { background: rgba(255,6,10,0.12); }
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
   .hidden { display: none !important; }
+  .foot { text-align: center; color: var(--muted); font-size: 11px; margin-top: 18px; }
   .spin { display: inline-block; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .tabs { display: flex; gap: 8px; }
@@ -70,7 +71,7 @@
 <body>
 <div class="card">
   <div class="logo">✍️</div>
-  <h1>Çoklu İmza Onayı</h1>
+  <h1>Çoklu İmza Cüzdanları</h1>
   <div class="subtitle" id="subtitle">TRON çoklu imza (multisig) cüzdanından transfer</div>
 
   <div id="home" class="hidden">
@@ -254,6 +255,7 @@
     <a id="scan-link" class="btn" href="#" target="_blank" rel="noopener">🔎 İşlemi Tronscan'de Gör</a>
   </div>
   <a id="btn-new" class="btn btn-alt hidden" href="./msig.html">↩ Yeni işlem: cüzdan kur ya da gönderim başlat</a>
+  <div class="foot" id="page-version">v1.191.1</div>
 </div>
 
 <script>
@@ -1455,8 +1457,9 @@ function verdictText(j, names) {          // -> [status class, the one sentence 
     "imzalarla çıkar (ayrıntı aşağıda)." + (list ? " Bu adresin imzası olmadan da çıkabilir: " + list + "." : "")];
   return ["error", "⛔ Bu adresin kendi anahtarı (seed / private key) bu hesaptan para ÇIKARAMAZ." +
     (list ? " Parayı yalnız şu adres(ler)in anahtarı çıkarır: " + list + "." : " Hiçbir anahtar eşiğe ulaşamıyor: para kilitli.") +
-    " Bu hesaba TRX ya da başka bir şey gönderme: gönderilen her şeyi de yalnız o anahtar çıkarır. Biri sana bu " +
-    "cüzdanın seed'ini verip içindekini çekmek için ücret (TRX) göndermeni istediyse bu bilinen bir dolandırıcılıktır."];
+    " Bu hesaba TRX ya da başka bir şey gönderme: gönderilen her şeyi de yalnız o anahtar çıkarır. Seed senin " +
+    "seed'inse başkasının eline geçmiş demektir: aynı seed'deki diğer cüzdanları hemen yeni bir seed'e taşı. Biri sana " +
+    "bu cüzdanın seed'ini verip içindekini çekmek için ücret (TRX) göndermeni istediyse bu bilinen bir dolandırıcılıktır."];
 }
 function permLines(r, names, self) {      // one permission: its threshold and reach, then each key with its weight
   const reach = r.id === 0 ? "her işlem, izinleri değiştirir"
@@ -1529,7 +1532,7 @@ function tab(name) {
 }
 function home() {                       // no link: pick a chain, then set up a multisig or start a transfer
   NET = NETS.nile;
-  $("subtitle").textContent = "TRON ve Ethereum çoklu imzalı cüzdanlar: önce zinciri, sonra işlemi seç";
+  hide("subtitle");                     // the chain row says it (operator, 2026-12-10): no line above it
   show("home");
   tab("setup");
   pickNet();                            // a browser that restored the radio also shows its warning
