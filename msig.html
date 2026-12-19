@@ -17,7 +17,7 @@
   }
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 16px; width: 100%;
-    max-width: 640px; padding: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    max-width: 1040px; padding: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
   }
   .logo { text-align: center; font-size: 32px; margin-bottom: 8px; }
   h1 { font-size: 20px; text-align: center; margin-bottom: 4px; }
@@ -27,8 +27,15 @@
          border-bottom: 1px solid var(--border); font-size: 14px; gap: 12px; }
   .row:last-child { border-bottom: none; }
   .row .label { color: var(--muted); flex-shrink: 0; }
-  .row .value { font-weight: 600; text-align: right; word-break: break-all; }
+  .row .value { font-weight: 600; text-align: right; word-break: break-word; overflow-wrap: anywhere; }
   .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  .row .value a { color: #7ab8ff; }
+  .sec { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 18px; }
+  .sec + .box { margin-top: 6px; }
+  .cols { display: flex; gap: 20px; align-items: flex-start; }     /* side by side on a wide screen, one column below 860 px */
+  .cols > div { flex: 1 1 0; min-width: 0; }
+  @media (max-width: 860px) { .cols { display: block; } }
+  @media (max-width: 480px) { .facts .row, .facts .value { display: block; } .facts .value { margin-top: 3px; text-align: left; } }
   button, .btn {
     display: block; width: 100%; padding: 14px; margin-top: 10px; border: none; border-radius: 12px;
     font-size: 15px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none;
@@ -150,7 +157,8 @@
 
     <div id="inspect-area" class="hidden">
       <div class="hint">Bir TRON adresindeki parayı KİMİN çıkarabileceğini zincirden okur: adresin kendi anahtarı
-        (seed / private key) mı, çoklu imza mı, yoksa başka bir adres mi. Cüzdan gerekmez; hiçbir şey imzalanmaz.</div>
+        (seed / private key) mı, çoklu imza mı, yoksa başka bir adres mi. İzinler ne zaman ve kimin TRX'iyle değişmiş,
+        açık onay (approve) var mı, onu da gösterir. Cüzdan gerekmez; hiçbir şey imzalanmaz.</div>
       <label>Ağ</label>
       <div class="net">
         <label><input type="radio" name="i-net" id="i-net-mainnet" value="mainnet" checked autocomplete="off" onchange="inspectReset()"> TRON ana ağ</label>
@@ -161,10 +169,23 @@
              oninput="inspectReset()">
       <button id="btn-inspect" onclick="inspectAddress()">🔎 Kontrol et</button>
       <div id="i-verdict" class="status info hidden"></div>
-      <div id="i-box" class="box hidden"></div>
+      <div class="cols">
+        <div>
+          <div id="i-box-title" class="sec hidden">Hesap ve izinler</div>
+          <div id="i-box" class="box facts hidden"></div>
+        </div>
+        <div id="i-story" class="hidden">
+          <div id="i-change-title" class="sec hidden">İzin değişikliği</div>
+          <div id="i-change" class="box facts hidden"></div>
+          <div id="i-approve-title" class="sec hidden">Açık onaylar (approve)</div>
+          <div id="i-approve" class="box facts hidden"></div>
+        </div>
+      </div>
       <div id="i-note" class="hint hidden">İmza atan bir anahtarın kendi adresinin zincirde etkin (aktif) olması
         gerekmez: TronScan'de "etkin değil" görünen bir adres de bu hesabı imzalayabilir. Sahiplik (owner) her işlemi
-        yapar ve izinleri değiştirir; harcama izni (active) yalnız izin verdiği işlemleri yapar.</div>
+        yapar ve izinleri değiştirir; harcama izni (active) yalnız izin verdiği işlemleri yapar. Onay (approve) verilen
+        adres, izin verilen token'ı bu hesabın imzası olmadan çekebilir; çoklu imza bunu durdurmaz. Onay listesi
+        TronScan'den, kalan miktarlar zincirden okunur. Saatler bu cihazın saatiyledir.</div>
     </div>
 
     <div id="eth-area" class="hidden">
@@ -255,7 +276,7 @@
     <a id="scan-link" class="btn" href="#" target="_blank" rel="noopener">🔎 İşlemi Tronscan'de Gör</a>
   </div>
   <a id="btn-new" class="btn btn-alt hidden" href="./msig.html">↩ Yeni işlem: cüzdan kur ya da gönderim başlat</a>
-  <div class="foot" id="page-version">v1.191.1</div>
+  <div class="foot" id="page-version">v1.195.0</div>
 </div>
 
 <script>
@@ -557,8 +578,8 @@ async function requireRebuilt(tx) {
 async function api(path, body, net) {   // the setup names its chain (net); every link and start works on NET
   const n = net || NET;
   for (let k = 0; ; k++) {              // keyless TronGrid answers a burst with 429 (mainnet, 2026-11-24): wait, ask again
-    const r = await fetch(n.api + path, { method: "POST", headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify(body) });
+    const r = await fetch(n.api + path, body === null ? { method: "GET" } :     // null: a /v1 list, read by GET
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (r.status === 429 && k < 3) { await new Promise(res => setTimeout(res, 1500 * (k + 1))); continue; }
     if (!r.ok) throw new Error(n.name + " API HTTP " + r.status);
     return r.json();
@@ -1410,8 +1431,9 @@ async function ethReadBack(S, tag = "latest") {   // the Safe itself after the b
 }
 
 // --- any TRON address: who can move its money (Justlend-DEX 1.191.0, operator 2026-12-10) ---
-// Read-only: the chain's genesis, one getaccount and, on mainnet, one USDT balanceOf. No wallet is asked, nothing
-// is signed or broadcast, and NET is never set: every call names its network. An account's money moves under its
+// Read-only: the chain's genesis, accounts, transaction lists and constant contract calls, plus TronScan's list of
+// open approvals on mainnet (1.195.0). No wallet is asked, nothing is signed or broadcast, and NET is never set:
+// every call names its network. An account's money moves under its
 // owner permission (id 0, every operation) or an active one (id 2 and up, only what its operation mask allows);
 // a key signs whether or not its OWN address is active on the chain. What the chain returns is only textContent.
 const USDT_MAINNET = "41a614f803b6fd780986a42c78ec9c7f77e6ded13c";   // TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
@@ -1442,8 +1464,10 @@ function judge(a, self) {                 // getaccount's answer -> who can move
   const kind = !money.some(r => r.self) ? "lost" : money.some(r => r.selfAlone) ? (others.length ? "shared" : "own") : "multi";
   return { kind, rules, others };
 }
-function verdictText(j, names) {          // -> [status class, the one sentence the owner needs first]
+function verdictText(j, names, mass) {    // -> [status class, what the owner needs first]
   const list = j.others.map(x => names[x] || x).join(", ");
+  const ring = !mass || mass.wallets < MASS_MIN || mass.wallets * 2 < mass.of ? "" : " Değişikliğin ücretini gönderen adres aynı tutarı toplam " +
+    mass.wallets + " ayrı cüzdana göndermiş: bu, toplu bir ele geçirme düzeninin izidir.";
   if (j.kind === "inactive") return ["info", "ℹ️ Bu adres zincirde henüz etkin değil (hiç TRX almamış). İzinleri hiç " +
     "değiştirilmemiş: içine gelecek parayı yalnız kendi anahtarı (seed / private key) çıkarır."];
   if (j.kind === "contract") return ["info", "ℹ️ Bu bir akıllı kontrat adresi: içindeki parayı kontratın kodu yönetir, " +
@@ -1452,26 +1476,221 @@ function verdictText(j, names) {          // -> [status class, the one sentence 
     "çıkarır. Başka bir adresin onayı gerekmez; başka hiçbir adres de tek başına çıkaramaz."];
   if (j.kind === "shared") return ["warn", "⚠️ Bu adresin kendi anahtarı parayı tek başına çıkarabilir, AMA şu adres(ler) " +
     "de onun imzası olmadan çıkarabilir: " + list + ". Bu adresleri tanımıyorsan hesap ele geçirilmiş demektir: kalan " +
-    "parayı hemen yeni bir cüzdana (yeni seed) taşı."];
+    "parayı hemen yeni bir cüzdana (yeni seed) taşı." + ring];
+  if (j.kind === "multi" && ring) return ["error", "⛔ Bu hesap ele geçirilmiş görünüyor." + ring + " Para artık bu " +
+    "adresin anahtarıyla tek başına çıkmaz; hangi imzaların gerektiği aşağıda. Bu hesaba TRX ya da başka bir şey " +
+    "gönderme, çoklu imzayı ücretle kaldıracağını söyleyene para verme. Bu seed'i artık güvenli sayma: aynı " +
+    "seed'deki diğer cüzdanları yeni bir seed'e taşı."];
   if (j.kind === "multi") return ["info", "🔐 Çoklu imza: bu adresin anahtarı tek başına yetmez; para, eşiğe ulaşan " +
-    "imzalarla çıkar (ayrıntı aşağıda)." + (list ? " Bu adresin imzası olmadan da çıkabilir: " + list + "." : "")];
+    "imzalarla çıkar (ayrıntı aşağıda)." + (list ? " Bu adresin imzası olmadan da çıkabilir: " + list + "." : "") +
+    " Bu kurulumu sen yapmadıysan hesap ele geçirilmiş demektir: değişiklik bu adresin anahtarıyla imzalanır, o " +
+    "anahtarı (seed) artık güvenli sayma. O durumda bu hesaba TRX ya da başka bir şey gönderme; çoklu imzayı ücretle " +
+    "kaldıracağını söyleyene para verme."];
   return ["error", "⛔ Bu adresin kendi anahtarı (seed / private key) bu hesaptan para ÇIKARAMAZ." +
     (list ? " Parayı yalnız şu adres(ler)in anahtarı çıkarır: " + list + "." : " Hiçbir anahtar eşiğe ulaşamıyor: para kilitli.") +
     " Bu hesaba TRX ya da başka bir şey gönderme: gönderilen her şeyi de yalnız o anahtar çıkarır. Seed senin " +
     "seed'inse başkasının eline geçmiş demektir: aynı seed'deki diğer cüzdanları hemen yeni bir seed'e taşı. Biri sana " +
-    "bu cüzdanın seed'ini verip içindekini çekmek için ücret (TRX) göndermeni istediyse bu bilinen bir dolandırıcılıktır."];
+    "bu cüzdanın seed'ini verip içindekini çekmek için ücret (TRX) göndermeni istediyse bu bilinen bir dolandırıcılıktır." + ring];
 }
 function permLines(r, names, self) {      // one permission: its threshold and reach, then each key with its weight
   const reach = r.id === 0 ? "her işlem, izinleri değiştirir"
     : (r.money.length ? r.money.join(", ") : "para göndermez") + (r.update ? ", izinleri değiştirir" : "");
   return ["eşik " + r.threshold + " · " + reach].concat(
-    r.keys.map(k => (names[k.address] || k.address) + " ×" + k.weight + (k.address === self ? " (bu adres)" : "")));
+    r.keys.map(k => (names[k.address] || k.address) + " ×" + k.weight + (k.address === self ? " (bu\u00a0adres)" : "")));
 }
-function inspectRow(label, lines, mono) { // a .row made of text nodes alone: a chain string never becomes markup
+function signerLines(j, names, self, asleep) {   // whose signatures move the money now: each way out once
+  const any = { 1: "1'i", 2: "2'si", 3: "3'ü", 4: "4'ü", 5: "5'i" }, ways = new Map();
+  for (const r of j.rules.filter(r => r.usable && r.money.length)) {
+    const w = r.keys[0].weight, n = r.keys.length, even = w > 0 && r.keys.every(k => k.weight === w);
+    const need = even ? Math.ceil(r.threshold / w) : 0;
+    const head = !even ? "ağırlıkları toplamı " + r.threshold + " eden imzalar:" : n === 1 ? "tek imza yeter:"
+      : need === n ? (n === 2 ? "iki imza da gerekir:" : n + " imzanın hepsi gerekir:") : n + " imzadan herhangi " + (any[need] || need) + " yeter:";
+    const who = r.keys.map(k => (names[k.address] || k.address) + (even ? "" : " ×" + k.weight) +
+      (k.address === self ? " (bu\u00a0adres)" : asleep.has(k.address) ? " (zincirde hiç etkin olmamış)" : ""));
+    ways.set([head, ...who].join("|"), [head, ...who.map(text => ({ text, mono: true }))]);
+  }
+  if (ways.size) return [...ways.values()].flat();
+  return [j.kind === "inactive" ? "yalnız bu adresin kendi anahtarı" : "hiç kimse: hiçbir anahtar eşiğe ulaşamıyor"];
+}
+// --- how the permissions changed, and what can leave without a signature (1.195.0, operator 2026-12-19) ---
+// A hijacked wallet tells its story in the transactions around the change: a bot sends the 100 TRX fee, changes the
+// permissions seconds later, and does the same to wallet after wallet. Measured on TJ2rDD..oh8p: 101 TRX 3 s before,
+// both built by one program, and the sender's last 200 transactions paid the same 101 TRX to 191 wallets.
+const HISTORY_PAGES = 10;                 // 200 sent transactions a page, newest first: the last 2,000 are looked at
+const HISTORY_SHOWN = 5;
+const FEE_NEAR_MS = 600000;               // TRX that came in this close before the change paid its fee
+const MASS_MIN = 5;                       // its sender paid the same sum to this many wallets, and most of what it sends is
+                                          // that sum: 191 and 200 of 200 for two such senders, 1 of 200 for Binance's
+const UNLOCK_AD = /duo\s*qian|多签|多簽|multi-?\s?sig/i;   // token names that advertise "removing" a multisig
+const READ_GAP_MS = 700;                  // keyless TronGrid cuts faster reads off for 5 s (500 ms was, 2026-12-19)
+const USDT_T = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const TRONSCAN_API = "https://apilist.tronscanapi.com";   // names the open approvals; the chain says how much is left
+const APPROVALS_SHOWN = 10, LEFT_SHOWN = 3;
+let readAt = 0, inspectRun = 0;
+async function look(path, body, net) {    // api() for the address check, never closer than READ_GAP_MS to the last read
+  const wait = readAt + READ_GAP_MS - Date.now();
+  if (wait > 0) await new Promise(res => setTimeout(res, wait));
+  try { return await api(path, body, net); } finally { readAt = Date.now(); }
+}
+async function lookList(path, net) {      // a TronGrid /v1 list, or refused: an unread list never reads as empty
+  const r = await look(path, null, net);
+  if (!r || r.success !== true || !Array.isArray(r.data)) throw new Error("liste okunamadı");
+  return r;
+}
+async function constant(contract, call, args, self, net) {   // one read-only contract answer as a BigInt, or null
+  const r = await look("/wallet/triggerconstantcontract", { owner_address: self, contract_address: contract,
+    function_selector: call, parameter: args.map(h => h.slice(2).padStart(64, "0")).join("") }, net);
+  const v = String(((r && r.constant_result) || [])[0] || "");
+  return /^[0-9a-f]{64}$/i.test(v) ? BigInt("0x" + v) : null;
+}
+function txOf(r) {                        // one TronGrid transaction -> the few fields this check reads, or null
+  const d = (r || {}).raw_data || {}, c = (d.contract || [])[0] || {}, v = (c.parameter || {}).value || {};
+  if (!/^[0-9a-f]{64}$/.test(String((r || {}).txID || "")) || !(Number(r.block_timestamp) > 0)) return null;
+  return { tx: r.txID, at: Number(r.block_timestamp), type: String(c.type || ""), to: String(v.to_address || "").toLowerCase(),
+           ok: ((r.ret || [])[0] || {}).contractRet === "SUCCESS", from: String(v.owner_address || "").toLowerCase(),
+           amount: Number(v.amount || 0), build: [d.ref_block_bytes, d.ref_block_hash, d.expiration].join("/"), raw: r };
+}
+async function permissionHistory(hex, net) {   // newest first, stops at the first page that has a change
+  const base = "/v1/accounts/" + hex + "/transactions?only_from=true&search_internal=false&limit=200";
+  const sent = [];
+  let next = "", seen = 0;                // whole: the list was read to its end, so "none" means never
+  for (let page = 0; page < HISTORY_PAGES; page++) {
+    const r = await lookList(base + (next ? "&fingerprint=" + encodeURIComponent(next) : ""), net);
+    seen += r.data.length;
+    sent.push(...r.data.map(txOf).filter(t => t && t.ok));
+    const changes = sent.filter(t => t.type === "AccountPermissionUpdateContract");
+    next = String((r.meta || {}).fingerprint || "");
+    if (changes.length || !next)
+      return { changes, seen, whole: !next, after: changes.length ? sent.filter(t => t.at > changes[0].at) : [] };
+  }
+  return { changes: [], seen, whole: false, after: [] };
+}
+function feeOf(rows, change, self) {      // the TRX that came in last before the change (dust aside), or null
+  return rows.map(txOf).find(t => t && t.ok && t.type === "TransferContract" && t.to === self && t.amount >= 1000000 &&
+                                  t.at <= change.at) || null;
+}
+function massOf(rows, amount) {           // how many wallets the fee's sender paid the very same sum
+  const list = rows.map(txOf).filter(Boolean);
+  const same = list.filter(t => t.ok && t.type === "TransferContract" && t.amount === amount);
+  return { wallets: new Set(same.map(t => t.to)).size, of: list.length, amount };
+}
+function usdtMoves(rows, typed) {         // real USDT in and out of the account, newest first; dust and fake tokens aside
+  const is = (re, ...all) => all.every(x => re.test(String(x)));
+  return rows.filter(x => x && x.type === "Transfer" && (x.token_info || {}).address === USDT_T && Number(x.block_timestamp) > 0 &&
+      is(/^[1-9][0-9]{6,}$/, x.value) && is(/^T[1-9A-HJ-NP-Za-km-z]{33}$/, x.from, x.to) && is(/^[0-9a-f]{64}$/, x.transaction_id))
+    .map(x => ({ tx: x.transaction_id, at: Number(x.block_timestamp), amount: units(BigInt(x.value), 6) + " USDT",
+                 from: x.from, to: x.to, into: x.to === typed }));
+}
+async function signersOf(raw, net) {      // whose keys signed the change; the node names a key that lost its place since, too
+  const r = await look("/wallet/getapprovedlist", { visible: false, txID: raw.txID, raw_data: raw.raw_data,
+    raw_data_hex: raw.raw_data_hex, signature: raw.signature }, net);
+  const gone = / is signed by (T[1-9A-HJ-NP-Za-km-z]{33}) but /.exec(nodeError(r));
+  if (r && Array.isArray(r.approved_list) && r.approved_list.length) return Promise.all(r.approved_list.map(hexToBase58));
+  if (gone && raw.signature.length === 1) return [gone[1]];
+  throw new Error("imza okunamadı");
+}
+function adsOf(rows) {                    // tokens sent here only to sell a "multisig removal"
+  return new Set(rows.map(x => (x || {}).token_info || {}).filter(t => UNLOCK_AD.test(t.symbol + " " + t.name)).map(t => t.address)).size;
+}
+async function approvalsOf(typed, self) { // who may take tokens from here without this account's signature
+  const r = await fetch(TRONSCAN_API + "/api/account/approve/list?start=0&limit=50&address=" + encodeURIComponent(typed));
+  const d = r.ok ? await r.json() : null;
+  if (!d || !Array.isArray(d.data)) throw new Error("TronScan HTTP " + r.status);
+  const rows = [];
+  for (const x of d.data.slice(0, APPROVALS_SHOWN)) {
+    const token = await base58ToHex(x.contract_address), spender = await base58ToHex(x.to_address);
+    const left = await constant(token, "allowance(address,address)", [self, spender], self, MAINNET).catch(() => null);
+    if (left === 0n) continue;            // used up or revoked since TronScan looked
+    const t = x.tokenInfo || {}, who = (d.contractInfo || {})[x.to_address] || {};
+    const symbol = String(t.tokenAbbr || "token"), fake = /usdt/i.test(symbol) && token !== USDT_MAINNET;
+    rows.push({ symbol: (fake ? "sahte " : "") + symbol, decimals: Number(t.tokenDecimal || 0), left, spender: x.to_address,
+                name: [...new Set([(x.project || {}).name, who.tag1 || who.publicTag || who.name].filter(Boolean))].join(" · "),
+                contract: (d.contractMap || {})[x.to_address] === true, risk: who.risk === true, at: Number(x.operate_time || 0) });
+  }
+  return { rows, more: Math.max(0, Number(d.total || 0) - APPROVALS_SHOWN) };
+}
+function when(ms) { return new Date(ms).toLocaleString("tr-TR"); }
+function before(ms) {                     // how long before the change, the way a person says it
+  const s = Math.round(ms / 1000);
+  if (s < 1) return "değişiklikle aynı anda";
+  return "değişiklikten " + (s < 90 ? s + " sn" : s < 5400 ? Math.round(s / 60) + " dk" : s < 172800 ? Math.round(s / 3600) + " saat"
+    : Math.round(s / 86400) + " gün") + " önce";
+}
+function historyLines(h, custom, scan) {  // the change's lines; each is a link to its transaction
+  if (h.changes.length) {
+    const lines = h.changes.slice(0, HISTORY_SHOWN).map(c => ({ href: scan + c.tx, text: when(c.at) + " · işlemi gör" }));
+    const more = h.changes.length - lines.length;
+    return more > 0 ? lines.concat("… ve " + more + " değişiklik daha") : lines;
+  }
+  if (!h.whole) return ["son " + h.seen.toLocaleString("tr-TR") + " işleminde yok; daha eskisi TronScan'de"];
+  return [custom ? "var, ama zamanı geçmişte bulunamadı" : "hiç olmamış"];   // never "none" beside changed keys
+}
+// The rows of each box from the facts read so far: undefined = still being read, null = could not be read.
+function fact(v, lines) { return v === undefined ? ["okunuyor…"] : v === null ? ["okunamadı"] : lines(v); }
+function stateRows(f) {
+  const rows = [["Adres", [{ text: f.typed, mono: true }]], ["Ağ", [f.net.name]], ["TRX bakiyesi", [trx(BigInt(f.a.balance || 0))]]];
+  if (f.net === MAINNET) rows.push(["USDT bakiyesi", fact(f.usdt, v => [units(v, 6) + " USDT"])
+    .concat(f.frozen === true ? ["⛔ Tether dondurmuş: çıkamaz"] : f.frozen === false ? ["Tether dondurmamış"] : [])]);
+  if (f.j.kind === "contract") return rows;
+  rows.push(["Para çıkarmak için", signerLines(f.j, f.names, f.self, f.asleep)]);
+  for (const r of f.j.rules) rows.push([r.id === 0 ? "Sahiplik (owner)" : "Harcama izni " + r.id + " (" + r.name + ")",
+                                        permLines(r, f.names, f.self).map(text => ({ text, mono: true }))]);
+  return rows;
+}
+function leftLines(f, see) {              // what left the account after the change: how much, when, to whom
+  const own = f.history.after.filter(t => t.type === "TransferContract" && t.amount >= 1000000)       // under 1 TRX is dust
+    .map(t => ({ tx: t.tx, at: t.at, amount: trx(BigInt(t.amount)), to: t.name || t.to }));
+  const real = f.net === MAINNET, out = own.concat(f.moves ? f.moves.out : []).sort((x, y) => y.at - x.at), lines = [];
+  for (const t of out.slice(0, LEFT_SHOWN)) lines.push(see(t.tx, t.amount + ", " + when(t.at)), { text: "→ " + t.to, mono: true });
+  if (out.length > LEFT_SHOWN) lines.push("… ve " + (out.length - LEFT_SHOWN) + " çıkış daha");
+  if (real && !f.moves) lines.push(f.moves === null ? "USDT çıkışı okunamadı" : "USDT okunuyor…");
+  else if (real && !f.moves.whole) lines.push("USDT'nin yalnız son 200 hareketine bakıldı");
+  else if (!out.length) lines.push(real ? "TRX ya da USDT çıkmamış" : "TRX çıkmamış");
+  const rest = f.history.after.filter(t => !out.some(o => o.tx === t.tx)).length;
+  return rest ? lines.concat(rest + " başka işlem daha var") : lines;
+}
+function changeRows(f) {
+  const rows = [["Ne zaman", fact(f.history, h => historyLines(h, f.custom, f.net.scan))]], h = f.history;
+  if (!h || !h.changes.length) return rows;
+  const at = h.changes[0].at, see = (tx, text) => ({ href: f.net.scan + tx, text: text + " · işlemi gör" });
+  const near = f.fee && f.fee.tx && at - f.fee.at <= FEE_NEAR_MS;
+  rows.push(["Değişikliği imzalayan", fact(f.signers, l => l.map(x => x === f.typed ? "bu adresin kendi anahtarı" : { text: x, mono: true }))]);
+  rows.push(["Ücreti gönderen", fact(f.fee, t => !t.tx ? ["bulunamadı"] : near
+    ? [{ text: t.name, mono: true }, see(t.tx, trx(BigInt(t.amount)) + ", " + before(at - t.at))]
+    : ["hesabın kendi bakiyesinden görünüyor", see(t.tx, "son TRX girişi " + before(at - t.at))])]);
+  if (near) rows.push(["Aynı gönderici", fact(f.mass, m => ["son " + m.of + " işleminde " + m.wallets + " ayrı cüzdana aynı tutarı (" +
+    trx(BigInt(m.amount)) + ") göndermiş"])]);
+  if (near && f.fee.build === h.changes[0].build) rows.push(["Hazırlanışı", ["ücret ile değişiklik aynı 3 saniyede hazırlanmış: elle değil, yazılımla"]]);
+  if (f.net === MAINNET) rows.push(["Önceki USDT girişi", fact(f.deposit, d => !d.tx ? [d.more ? "son 200 girişte yok" : "yok"]
+    : [see(d.tx, d.amount + ", " + before(at - d.at)), { text: d.from, mono: true }])]);
+  rows.push(["Sonra çıkan para", leftLines(f, see)]);
+  if (f.ads) rows.push(["Reklam token'ı", [f.ads + " adet: \"çoklu imza kaldırma\" vaadi", "dolandırıcılıktır, para verme"]]);
+  return rows;
+}
+function approveRows(f) {
+  if (f.net !== MAINNET) return [["Onaylar", ["yalnız ana ağda okunur"]]];
+  if (!f.approvals) return [["Onaylar", fact(f.approvals)]];
+  const rows = f.approvals.rows.map(x => [x.symbol, [x.name || "adı bilinmiyor", { text: x.spender, mono: true },
+    x.left === null ? "miktarı okunamadı" : (x.left >= 10n ** 30n ? "sınırsız" : units(x.left, x.decimals) + " " + x.symbol) + " çekebilir"]
+    .concat(x.contract ? [] : ["⚠️ kontrat değil, bir kişinin cüzdanı"], x.risk ? ["⚠️ TronScan riskli işaretlemiş"] : [],
+            x.at > 0 ? ["verildiği an: " + when(x.at)] : [])]);
+  if (f.approvals.more) rows.push(["Devamı", [f.approvals.more + " onay daha var: TronScan'de"]]);
+  return rows.length ? rows : [["Onaylar", ["yok: hiçbir adres imzasız token çekemez"]]];
+}
+function inspectRow(label, lines) {       // a .row made of text nodes alone: a chain string never becomes markup
   const row = document.createElement("div"), l = document.createElement("span"), v = document.createElement("span");
-  row.className = "row"; l.className = "label"; v.className = "value" + (mono ? " mono" : "");
+  row.className = "row"; l.className = "label"; v.className = "value";
   l.textContent = label;
-  for (const line of lines) { const d = document.createElement("div"); d.textContent = line; v.appendChild(d); }
+  for (const line of lines) {
+    const d = document.createElement("div");
+    if (typeof line === "string") d.textContent = line;
+    else if (line.href) {                 // a link this page built: the network's explorer + a checked txID
+      const a = document.createElement("a");
+      a.textContent = line.text; a.href = line.href; a.target = "_blank"; a.rel = "noopener";
+      d.append(a);
+    } else { d.textContent = line.text; d.className = "mono"; }
+    v.append(d);
+  }
   row.append(l, v);
   return row;
 }
@@ -1479,41 +1698,94 @@ function units(raw, dec) {                // a BigInt token amount written the T
   const d = 10n ** BigInt(dec), frac = (raw % d).toString().padStart(dec, "0").replace(/0+$/, "");
   return (raw / d).toLocaleString("tr-TR") + (frac ? "," + frac : "");
 }
-async function usdtOf(hex) {              // mainnet USDT balanceOf, read-only; null when no number comes back
-  const r = await api("/wallet/triggerconstantcontract", { owner_address: hex, contract_address: USDT_MAINNET,
-    function_selector: "balanceOf(address)", parameter: hex.slice(2).padStart(64, "0") }, MAINNET);
-  const v = String(((r && r.constant_result) || [])[0] || "");
-  return /^[0-9a-f]{64}$/i.test(v) ? BigInt("0x" + v) : null;
+function draw(f) {                        // every fact read so far -> the verdict and the three boxes
+  const [kind, text] = verdictText(f.j, f.names, f.mass);
+  $("i-verdict").className = "status " + kind;
+  $("i-verdict").textContent = text;
+  const story = f.j.kind !== "inactive" && f.j.kind !== "contract";
+  for (const [id, rows] of [["i-box", stateRows(f)], ["i-change", story ? changeRows(f) : []], ["i-approve", story ? approveRows(f) : []]]) {
+    $(id).replaceChildren(...rows.map(([label, lines]) => inspectRow(label, lines)));
+    $(id).classList.toggle("hidden", !rows.length);
+    $(id + "-title").classList.toggle("hidden", !rows.length);
+  }
+  $("i-story").classList.toggle("hidden", !story);       // nothing beside it: the state box takes the whole width
+  show("i-note");
 }
-function inspectReset() { hide("i-verdict"); hide("i-box"); hide("i-note"); }
-async function inspectAddress() {         // the typed address on the chosen network: who can move its money
+function inspectReset() {                 // a new address, network or tab: whatever is still being read is dropped
+  inspectRun++;
+  if ($("btn-inspect").disabled) setStatus("Kontrol yarıda kaldı: adresi yeniden kontrol et.", "info");
+  $("btn-inspect").disabled = false;
+  for (const id of ["i-verdict", "i-box-title", "i-box", "i-story", "i-change-title", "i-change", "i-approve-title", "i-approve", "i-note"]) hide(id);
+}
+async function inspectAddress() {         // the typed address on the chosen network: who can move its money, and since when
   inspectReset();
-  const net = $("i-net-nile").checked ? NETS.nile : MAINNET;
+  const run = inspectRun, net = $("i-net-nile").checked ? NETS.nile : MAINNET, stopped = {};
+  const step = async p => { const v = await p; if (run !== inspectRun) throw stopped; return v; };
   $("btn-inspect").disabled = true;
   try {
     const typed = $("i-address").value.trim();
-    const self = await base58ToHex(typed);
+    const self = await step(base58ToHex(typed));       // every wait goes through step: a dropped run writes nothing
     setStatus('<span class="spin">⏳</span> ' + esc(net.name) + " okunuyor…", "info");
-    await requireChain(net);
-    const a = await api("/wallet/getaccount", { address: self }, net);
+    await step(requireChain(net)); readAt = Date.now();
+    const a = await step(look("/wallet/getaccount", { address: self }, net));
     if (a && (a.Error || a.code)) throw new Error("Hesap okunamadı: " + nodeError(a));
-    const j = judge(a, self), names = {};
+    const j = judge(a, self), names = {}, missed = [];
     for (const r of j.rules) for (const k of r.keys)
-      if (/^41[0-9a-f]{40}$/.test(k.address)) names[k.address] = await hexToBase58(k.address);
-    const usdt = net === MAINNET ? await usdtOf(self).catch(() => null) : null;
-    const [kind, text] = verdictText(j, names);
-    $("i-verdict").className = "status " + kind + " hidden";
-    $("i-verdict").textContent = text;
-    const box = $("i-box");
-    box.replaceChildren(inspectRow("Adres", [typed], true), inspectRow("Ağ", [net.name]),
-                        inspectRow("TRX bakiyesi", [trx(BigInt(a.balance || 0))]));
-    if (net === MAINNET) box.append(inspectRow("USDT bakiyesi", [usdt === null ? "okunamadı" : units(usdt, 6) + " USDT"]));
-    for (const r of j.rules)
-      box.append(inspectRow(r.id === 0 ? "Sahiplik (owner)" : "Harcama izni " + r.id + " (" + r.name + ")",
-                            permLines(r, names, self), true));
-    show("i-verdict"); show("i-box"); show("i-note");
-    setStatus("Zincirden okundu; hiçbir şey imzalanmadı.", "info");
-  } catch (e) { fail(e); } finally { $("btn-inspect").disabled = false; }
+      if (/^41[0-9a-f]{40}$/.test(k.address)) names[k.address] = await step(hexToBase58(k.address));
+    const f = { typed, self, net, a, j, names, asleep: new Set(),
+                custom: j.rules.some(r => r.threshold !== 1 || r.keys.length !== 1 || r.keys[0].address !== self) };
+    const read = async (what, p) => {     // one fact: read, unread (named at the end), or dropped with the run
+      try { return await step(p); } catch (e) { if (e === stopped) throw e; missed.push(what); return null; }
+    };
+    const list = "/v1/accounts/" + self + "/transactions";
+    draw(f);
+    if (net === MAINNET) { f.usdt = await read("USDT bakiyesi", constant(USDT_MAINNET, "balanceOf(address)", [self], self, net)); draw(f); }
+    if (j.kind !== "inactive" && j.kind !== "contract") {
+      setStatus('<span class="spin">⏳</span> İzin geçmişi ve onaylar okunuyor…', "info");
+      f.history = await read("izin geçmişi", permissionHistory(self, net));
+      const paid = f.history ? f.history.after.filter(t => t.type === "TransferContract" && t.amount >= 1000000) : [];
+      for (const t of paid.slice(0, LEFT_SHOWN)) t.name = await step(hexToBase58(t.to));
+      draw(f);
+      const change = f.history && f.history.changes[0];
+      if (change) {
+        const into = await read("ücreti gönderen", lookList(list + "?only_to=true&search_internal=false&limit=50&max_timestamp=" + change.at, net));
+        f.fee = into && (feeOf(into.data, change, self) || {});
+        if (f.fee && f.fee.tx) f.fee.name = await step(hexToBase58(f.fee.from));
+        draw(f);
+        if (f.fee && f.fee.tx && change.at - f.fee.at <= FEE_NEAR_MS) {
+          const out = await read("gönderenin geçmişi", lookList("/v1/accounts/" + f.fee.from + "/transactions?only_from=true&search_internal=false&limit=200", net));
+          f.mass = out && massOf(out.data, f.fee.amount); draw(f);
+        }
+        f.signers = await read("değişikliği imzalayan", signersOf(change.raw, net)); draw(f);
+        if (net === MAINNET) {
+          const ask = list + "/trc20?limit=200&contract_address=" + USDT_T, more = r => !!((r || {}).meta || {}).fingerprint;
+          let r = await read("USDT hareketleri", lookList(ask, net));
+          const moves = r ? usdtMoves(r.data, typed) : [], oldest = r && Number((r.data[r.data.length - 1] || {}).block_timestamp);
+          let found = moves.find(m => m.into && m.at <= change.at);
+          f.moves = r && { out: moves.filter(m => !m.into && m.at > change.at), whole: !more(r) || oldest <= change.at }; draw(f);
+          if (more(r) && !found) {          // a busier account: ask again from the change back
+            r = await read("önceki USDT girişi", lookList(ask + "&only_to=true&max_timestamp=" + change.at, net));
+            found = r && usdtMoves(r.data, typed).find(m => m.into && m.at <= change.at);
+          }
+          f.deposit = r && (found || { more: more(r) }); draw(f);
+          const came = await read("gelen token'lar", lookList(list + "/trc20?only_to=true&limit=200&min_timestamp=" + change.at, net));
+          f.ads = came && adsOf(came.data); draw(f);
+        }
+      }
+      for (const k of Object.keys(names).filter(k => k !== self)) {
+        const other = await read("diğer anahtar", look("/wallet/getaccount", { address: k }, net));
+        if (other && !other.address) f.asleep.add(k);
+      }
+      if (net === MAINNET) {
+        const black = await read("USDT dondurma", constant(USDT_MAINNET, "isBlackListed(address)", [self], self, net));
+        f.frozen = black === null ? null : black !== 0n; draw(f);
+        f.approvals = await read("onaylar", approvalsOf(typed, self));
+      }
+      draw(f);
+    }
+    if (missed.length) setStatus("Okunamayan: " + esc([...new Set(missed)].join(", ")) + ". Biraz sonra yeniden kontrol et.", "warn");
+    else setStatus("Zincirden okundu; hiçbir şey imzalanmadı.", "info");
+  } catch (e) { if (e !== stopped) fail(e); } finally { if (run === inspectRun) $("btn-inspect").disabled = false; }
 }
 
 // Each chain's actions in button order: the chain row lights the chain, the action row shows only its
@@ -1521,6 +1793,7 @@ async function inspectAddress() {         // the typed address on the chosen net
 const CHAINS = { tron: ["setup", "start", "inspect"], eth: ["eth"] };
 function chain(name) { tab(CHAINS[name][0]); }
 function tab(name) {
+  if ($("btn-inspect").disabled) inspectReset();   // a half-read address check never writes over another tab
   const own = Object.keys(CHAINS).find(c => CHAINS[c].includes(name));
   for (const c of Object.keys(CHAINS)) $("chain-" + c).classList.toggle("on", c === own);
   for (const t of Object.values(CHAINS).flat()) {
